@@ -19,7 +19,8 @@ def read(source,kind):
         heads=[norm(x) for x in row]
         if required.issubset(heads):
             df=raw.iloc[i+1:].copy(); df.columns=heads; df=df.dropna(how='all'); df['fila excel']=df.index+1
-            return df,txt(raw.iloc[0,0])
+            title=next((txt(v) for v in raw.iloc[:i,0] if norm(v).startswith('mayor de cta')),txt(raw.iloc[0,0]))
+            return df,title
     raise ValueError(f'No se encontraron encabezados compatibles ({kind}).')
 def arca(source):
     df,_=read(source,'arca'); out=[]
@@ -41,10 +42,10 @@ def mayor(source):
         if not txt(r['asiento']) or not date(r.get('fecha')): continue
         ref=txt(r['compr.rel.']); match=re.fullmatch(r'([FCD])\s*([A-Z])\s*[- ]\s*(\d+)\s*[- ]\s*(\d+)',ref.upper()); t,l,pv,n=match.groups() if match else ('','','0','0')
         d,h=number(r['debe']),number(r['haber']); closing=number(r['saldo'])
-        out.append({'Asiento':integer(r['asiento']),'Fecha mayor':date(r['fecha']),'Clase':txt(r.get('comp.')),'Referencia':ref,'Concepto':txt(r.get('concepto')),'Debe':d,'Haber':h,'Saldo':closing,'Total mayor':round(h-d,2),'Tipo':t,'Letra':l,'PV':str(int(pv)),'Número':str(int(n)),'Fila mayor':r['fila excel'],'Usuario':txt(r.get('usuario')),'Cuenta asociada':txt(r.get('cuenta asociada'))})
+        out.append({'Asiento':integer(r['asiento']),'Fecha mayor':date(r['fecha']),'Clase':txt(r.get('comp.')),'Referencia':ref,'Concepto':txt(r.get('concepto')),'Debe':d,'Haber':h,'Saldo':closing,'Total mayor':round(h-d,2),'Tipo':t,'Letra':l,'PV':str(int(pv)),'Número':str(int(n)),'Fila mayor':r['fila excel'],'Usuario':txt(r.get('usuario')),'Cuenta asociada':txt(r.get('cuenta asociada')),'Empresa origen':txt(r.get('empresa')),'Sucursal':txt(r.get('sucursal')),'Observación':txt(r.get('observacion'))})
     if closing is None: closing=opening
     calc=round(opening+sum(x['Debe']-x['Haber'] for x in out),2) if opening is not None else None
-    return pd.DataFrame(out),title,{'Cuenta':title,'Saldo inicial':opening,'Debe':sum(x['Debe'] for x in out),'Haber':sum(x['Haber'] for x in out),'Saldo calculado':calc,'Saldo informado':closing,'Diferencia saldo':round(calc-closing,2) if calc is not None and closing is not None else None}
+    return pd.DataFrame(out,columns=['Asiento','Fecha mayor','Clase','Referencia','Concepto','Debe','Haber','Saldo','Total mayor','Tipo','Letra','PV','Número','Fila mayor','Usuario','Cuenta asociada','Empresa origen','Sucursal','Observación']),title,{'Cuenta':title,'Saldo inicial':opening,'Debe':sum(x['Debe'] for x in out),'Haber':sum(x['Haber'] for x in out),'Saldo calculado':calc,'Saldo informado':closing,'Diferencia saldo':round(calc-closing,2) if calc is not None and closing is not None else None}
 def key(r):return tuple(r[x] for x in ['Tipo','Letra','PV','Número'])
 def reconcile(a,m,tol=1):
     aa=a.to_dict('records'); mm=m.to_dict('records'); fiscal=[i for i,r in enumerate(mm) if r['Tipo'] and r['Letra']!='I']; ak=Counter(key(r) for r in aa); mk=Counter(key(mm[i]) for i in fiscal); used=set(); results=[]; pending=[]
@@ -78,7 +79,7 @@ def export(sheets):
             if len(df.columns):
                 ws.autofilter(0,0,len(df),len(df.columns)-1);ws.set_row(0,30)
                 for j,c in enumerate(df.columns):
-                    ws.write(0,j,c,header);width=min(65,max(15,len(c)+2,int(df[c].astype(str).str.len().max() or 0)+2)) if len(df) else max(15,len(c)+2);ws.set_column(j,j,width,money if any(x in c for x in ['Total','Diferencia','Saldo','Debe','Haber','Neto','IVA','Ex/Ng','Otros']) and pd.api.types.is_numeric_dtype(df[c]) else None)
+                    ws.write(0,j,c,header);width=min(65,max(15,len(c)+2,int(df[c].astype(str).str.len().max() or 0)+2)) if len(df) else max(15,len(c)+2);ws.set_column(j,j,width,money if any(x in c for x in ['Total','Diferencia','Saldo','Debe','Haber','Neto','IVA','Ex/Ng','Otros','Bonificaciones','Cancelaciones','Ajustes','Pagos','Movimientos sin clasificar']) and pd.api.types.is_numeric_dtype(df[c]) else None)
                 if 'Estado' in df and len(df): 
                     j=df.columns.get_loc('Estado');ws.conditional_format(1,j,len(df),j,{'type':'text','criteria':'containing','value':'Faltante','format':warn})
     return buf.getvalue()
