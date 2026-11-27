@@ -8,7 +8,7 @@ import hashlib
 st.set_page_config(page_title='AIE | Control integral de proveedores',page_icon='assets/favicon.png',layout='wide')
 if Path('assets/logo.png').exists():
     _,c,_=st.columns([4,1,4]);c.image('assets/logo.png',use_container_width=True)
-st.markdown('<h1 style="text-align:center;color:#17365d">AIE | Control integral de proveedores</h1><p style="text-align:center">Conciliación económica y fiscal · ARCA · Versión 2.0</p>',unsafe_allow_html=True)
+st.markdown('<h1 style="text-align:center;color:#17365d">AIE | Control integral de proveedores</h1><p style="text-align:center">Conciliación económica y fiscal · ARCA · Versión 2.1</p>',unsafe_allow_html=True)
 
 def fmt(v):return f'{v:,.2f}'.translate(str.maketrans(',.','.,'))
 def money(v):return '$ '+fmt(v)
@@ -46,13 +46,25 @@ try:
     if fx:
         st.markdown('**Clasificación de cuentas auxiliares**')
         st.caption('Confirmá la función sugerida de cada cuenta. Sus movimientos sirven como respaldo y no se suman nuevamente al mayor del proveedor.')
+    aux_errors=[]
     for i,f in enumerate(fx):
-        x,title,b=mayor(f);fun=st.selectbox(f'{title} — {f.name}',ROLES,index=ROLES.index(role(title)),key=f'aux{i}_{f.name}')
+        try:
+            x,title,b=mayor(f,auxiliary=True)
+        except Exception as exc:
+            aux_errors.append({'Archivo':f.name,'Incidencia':str(exc)})
+            st.warning(f'Auxiliar omitido: {exc}')
+            continue
+        if x.empty:
+            st.info(f'{f.name}: sin movimientos; se conserva el saldo anterior.')
+        elif not b['Columna referencia presente']:
+            st.warning(f'{f.name}: sin columna de comprobante relacionado; sus movimientos no se vincularán automáticamente.')
+        fun=st.selectbox(f'{title} — {f.name}',ROLES,index=ROLES.index(role(title)),key=f'aux{i}_{f.name}')
         aux.append(select_period(x,'Fecha mayor',period).assign(Cuenta=title,Archivo=f.name,Función=fun));auxbalances.append({'Archivo':f.name,'Función':fun,**b})
+    if aux_errors:st.warning('ANÁLISIS AUXILIAR PARCIAL: uno o más archivos no pudieron procesarse. Revisá las incidencias antes de interpretar el respaldo de ajustes.')
     auxraw=pd.concat(aux,ignore_index=True) if aux else pd.DataFrame();auxbal=pd.DataFrame(auxbalances)
     keys=['Asiento','Fecha mayor','Referencia']
     # Only unique provider rows receive auxiliary links. Auxiliary rows may be split; preserve all.
-    valid=orig[~orig.duplicated(keys,keep=False)]
+    valid=orig[~orig.duplicated(keys,keep=False) & orig.Referencia.ne('')]
     linked=auxraw.merge(valid[keys+['CUIT','Total mayor','Archivo','Fila mayor']],on=keys,how='inner',suffixes=(' auxiliar',' proveedor')) if not auxraw.empty else pd.DataFrame()
     unlinked=auxraw.merge(valid[keys],on=keys,how='left',indicator=True).query('_merge == "left_only"').drop(columns='_merge') if not auxraw.empty else pd.DataFrame()
     d=detail(orig,auxraw)
@@ -90,7 +102,7 @@ try:
     if comp['Diferencia aportada'].abs().sum():st.bar_chart(comp.set_index('Componente')['Diferencia aportada'])
     st.caption('Control: movimiento total del mayor = movimiento sin pagos + pagos ordinarios. Diferencia de control: '+money(s['Diferencia de control']))
     if not auxbal.empty:
-        st.markdown('**Saldos de cuentas auxiliares cargadas (archivo completo)**');show(auxbal[['Cuenta','Función','Saldo inicial','Debe','Haber','Saldo informado','Diferencia saldo']]);st.caption('Los saldos históricos no representan necesariamente créditos pendientes de recibir. No se determina respaldo individual de bonificaciones en esta versión.')
+        st.markdown('**Saldos de cuentas auxiliares cargadas (archivo completo)**');show(auxbal[['Cuenta','Función','Saldo inicial','Debe','Haber','Saldo informado','Diferencia saldo','Movimientos']]);st.caption('Los saldos históricos no representan necesariamente créditos pendientes de recibir. No se determina respaldo individual de bonificaciones en esta versión.')
     st.subheader('Control fiscal de comprobantes')
     f1,f2,f3,f4=st.columns(4)
     f1.metric('Facturas / ND ARCA',money(rr.loc[rr.Tipo.isin(['F','D']),'Total ARCA'].sum()));f2.metric('Facturas / ND mayor',money(dr.loc[(dr.Clasificación==FIS)&dr.Tipo.isin(['F','D']),'Total mayor'].sum()));f3.metric('NC ARCA',money(-rr.loc[rr.Tipo=='C','Total ARCA'].sum()));f4.metric('NC mayor',money(-dr.loc[(dr.Clasificación==FIS)&(dr.Tipo=='C'),'Total mayor'].sum()))
@@ -99,6 +111,7 @@ try:
     summary=r.groupby(['CUIT','Proveedor','Estado'],dropna=False).agg(Comprobantes=('Estado','size'),Total_ARCA=('Total ARCA','sum')).reset_index().rename(columns={'Total_ARCA':'Total ARCA'})
     allok=r.Estado.isin(['Exacto','Dentro de tolerancia']);allmissing=r.Estado.eq('Faltante')
     sheets={'Resumen económico':eco,'Composición diferencia':bridge,'Detalle económico':d,'Detalle diferencia fiscal':fd,'Bonificaciones':d[d.Clasificación==BON],'Cancelaciones NC':d[d.Clasificación==CAN],'Otros ajustes':d[d.Clasificación.isin(CATEGORIES[1:-1]) & ~d.Clasificación.eq(CAN)],'Pagos excluidos':d[d.Clasificación==PAY],'NC netas':net,'Saldos auxiliares':auxbal,'Auxiliares sin vínculo':unlinked,'Resumen':summary,'Control ARCA':r,'Faltantes':r[allmissing],'Diferencias':r[(r.Diferencia.fillna(0)!=0)|r['Fecha diferente'].astype(bool)],'Posibles coincidencias':r[r.Estado.isin(['Posible error de numeración','Coincidencia ambigua'])],'Duplicados ARCA':r[r.Estado.eq('Duplicado / ambiguo')],'No informados':e[e.Estado.eq('No informado en ARCA')],'Internos':e[e.Estado.eq('Interno')],'Otros movimientos':e,'Saldos':bal,'Imputaciones':linked,'Auxiliares originales':auxraw,'Mayor original':orig,'ARCA original':a,'ARCA sin mayor':a[~a.CUIT.isin([x[0] for x in mappings])],'Parámetros':pd.DataFrame([{'Empresa':empresa,'Periodo':period,'Tolerancia':tol,'Criterio':'Efecto deuda = Haber - Debe. Diferencia = mayor sin pagos menos ARCA. Auxiliares no se suman. Clasificaciones revisables.'}])}
+    if aux_errors:sheets['Incidencias de carga']=pd.DataFrame(aux_errors)
     tabs=st.tabs(['Detalle económico','Diferencia fiscal','Bonificaciones y NC','Control ARCA','Pendientes','Movimientos contables','Saldos','Auxiliares'])
     with tabs[0]:
         show(current);classes=st.multiselect('Filtrar clasificación',CATEGORIES+[FIS],default=[c for c in CATEGORIES if c!=PAY]);show(dr[dr.Clasificación.isin(classes)]);st.caption(f'Comprobantes ARCA de proveedores sin mayor cargado: {len(sheets["ARCA sin mayor"])}')

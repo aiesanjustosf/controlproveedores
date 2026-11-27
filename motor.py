@@ -12,16 +12,23 @@ def number(x):
 def integer(x): return str(int(float(x)))
 def date(x):
     d=pd.to_datetime(x,dayfirst=True,errors='coerce'); return '' if pd.isna(d) else d.strftime('%Y-%m-%d')
-def read(source,kind):
-    raw=pd.read_excel(source,header=None,dtype=object)
-    required={'fecha emision','nro. doc. emisor','total'} if kind=='arca' else {'asiento','debe','haber','saldo','compr.rel.'}
+def read(source,kind,auxiliary=False):
+    filename=getattr(source,'name',str(source))
+    try:
+        raw=pd.read_excel(source,header=None,dtype=object)
+    except Exception as exc:
+        raise ValueError(f'{filename}: no se pudo leer el Excel: {exc}') from exc
+    required={'fecha emision','nro. doc. emisor','total'} if kind=='arca' else {'asiento','fecha','concepto','debe','haber','saldo'} | (set() if auxiliary else {'compr.rel.'})
+    aliases={'compr rel':'compr.rel.','compr.rel':'compr.rel.','comp. rel.':'compr.rel.','comprobante relacionado':'compr.rel.','comp':'comp.','comprobante':'comp.','nro asiento':'asiento','nro. asiento':'asiento','fecha contable':'fecha','descripcion':'concepto'} if kind=='mayor' else {}
+    best=set()
     for i,row in raw.iterrows():
-        heads=[norm(x) for x in row]
+        heads=[aliases.get(norm(x),norm(x)) for x in row]
+        if len(required.intersection(heads))>len(required.intersection(best)):best=set(heads)
         if required.issubset(heads):
             df=raw.iloc[i+1:].copy(); df.columns=heads; df=df.dropna(how='all'); df['fila excel']=df.index+1
             title=next((txt(v) for v in raw.iloc[:i,0] if norm(v).startswith('mayor de cta')),txt(raw.iloc[0,0]))
             return df,title
-    raise ValueError(f'No se encontraron encabezados compatibles ({kind}).')
+    raise ValueError(f'{filename}: no se encontraron encabezados compatibles ({kind}). Columnas faltantes: {", ".join(sorted(required-best))}.')
 def arca(source):
     df,_=read(source,'arca'); out=[]
     for _,r in df.iterrows():
@@ -34,18 +41,18 @@ def arca(source):
         amount=-amount if t=='C' else amount
         out.append({'CUIT':integer(r['nro. doc. emisor']),'Proveedor':txt(r.get('denominacion emisor')),'Tipo':t,'Letra':txt(r['letra']).upper(),'PV':pv,'Número':n,'Hasta':end,'Fecha ARCA':date(r['fecha emision']),'Moneda':currency,'Cambio':rate,'Total original':total,'Total ARCA':amount,'Neto ARCA':number(r.get('neto',0)),'IVA ARCA':number(r.get('iva',0)),'Ex/Ng ARCA':number(r.get('ex/ng',0)),'Otros ARCA':number(r.get('otros conceptos',0)),'Fila ARCA':r['fila excel']})
     return pd.DataFrame(out)
-def mayor(source):
-    df,title=read(source,'mayor'); out=[]; opening=None; closing=None
+def mayor(source,auxiliary=False):
+    df,title=read(source,'mayor',auxiliary=auxiliary); out=[]; opening=None; closing=None
     for _,r in df.iterrows():
         if 'saldo anterior' in norm(r.get('concepto')):
             opening=number(r['saldo']); continue
         if not txt(r['asiento']) or not date(r.get('fecha')): continue
-        ref=txt(r['compr.rel.']); match=re.fullmatch(r'([FCD])\s*([A-Z])\s*[- ]\s*(\d+)\s*[- ]\s*(\d+)',ref.upper()); t,l,pv,n=match.groups() if match else ('','','0','0')
+        ref=txt(r.get('compr.rel.')); match=re.fullmatch(r'([FCD])\s*([A-Z])\s*[- ]\s*(\d+)\s*[- ]\s*(\d+)',ref.upper()); t,l,pv,n=match.groups() if match else ('','','0','0')
         d,h=number(r['debe']),number(r['haber']); closing=number(r['saldo'])
         out.append({'Asiento':integer(r['asiento']),'Fecha mayor':date(r['fecha']),'Clase':txt(r.get('comp.')),'Referencia':ref,'Concepto':txt(r.get('concepto')),'Debe':d,'Haber':h,'Saldo':closing,'Total mayor':round(h-d,2),'Tipo':t,'Letra':l,'PV':str(int(pv)),'Número':str(int(n)),'Fila mayor':r['fila excel'],'Usuario':txt(r.get('usuario')),'Cuenta asociada':txt(r.get('cuenta asociada')),'Empresa origen':txt(r.get('empresa')),'Sucursal':txt(r.get('sucursal')),'Observación':txt(r.get('observacion'))})
     if closing is None: closing=opening
     calc=round(opening+sum(x['Debe']-x['Haber'] for x in out),2) if opening is not None else None
-    return pd.DataFrame(out,columns=['Asiento','Fecha mayor','Clase','Referencia','Concepto','Debe','Haber','Saldo','Total mayor','Tipo','Letra','PV','Número','Fila mayor','Usuario','Cuenta asociada','Empresa origen','Sucursal','Observación']),title,{'Cuenta':title,'Saldo inicial':opening,'Debe':sum(x['Debe'] for x in out),'Haber':sum(x['Haber'] for x in out),'Saldo calculado':calc,'Saldo informado':closing,'Diferencia saldo':round(calc-closing,2) if calc is not None and closing is not None else None}
+    return pd.DataFrame(out,columns=['Asiento','Fecha mayor','Clase','Referencia','Concepto','Debe','Haber','Saldo','Total mayor','Tipo','Letra','PV','Número','Fila mayor','Usuario','Cuenta asociada','Empresa origen','Sucursal','Observación']),title,{'Cuenta':title,'Saldo inicial':opening,'Debe':sum(x['Debe'] for x in out),'Haber':sum(x['Haber'] for x in out),'Saldo calculado':calc,'Saldo informado':closing,'Diferencia saldo':round(calc-closing,2) if calc is not None and closing is not None else None,'Movimientos':len(out),'Columna referencia presente':'compr.rel.' in df.columns}
 def key(r):return tuple(r[x] for x in ['Tipo','Letra','PV','Número'])
 def reconcile(a,m,tol=1):
     aa=a.to_dict('records'); mm=m.to_dict('records'); fiscal=[i for i,r in enumerate(mm) if r['Tipo'] and r['Letra']!='I']; ak=Counter(key(r) for r in aa); mk=Counter(key(mm[i]) for i in fiscal); used=set(); results=[]; pending=[]

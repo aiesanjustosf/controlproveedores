@@ -40,6 +40,7 @@ def detail(m,aux):
     lookup={}
     if not aux.empty:
         for _,r in aux.iterrows():
+            if not r['Referencia']:continue
             k=(r['Asiento'],r['Fecha mayor'],r['Referencia']);lookup.setdefault(k,[]).append(r)
     # Match also reference to avoid unrelated entries with same journal number.
     keys=['Asiento','Fecha mayor','Referencia']

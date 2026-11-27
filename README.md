@@ -1,5 +1,5 @@
 # AIE | Control integral de proveedores – ARCA
-Versión 2.0 — uso interno.
+Versión 2.1 — uso interno.
 
 ## Actualización de v1
 Reemplazar los archivos del repositorio existente por el contenido de este ZIP, incluyendo `economico.py`. Mantener los logos institucionales originales si ya fueron personalizados. No es necesario crear otro repositorio. Streamlit detectará el nuevo commit. Para una instalación nueva, crear un repositorio privado, subir todo (incluidos `.streamlit/config.toml` y `.python-version`), seleccionar `app.py` y Python 3.12 en Advanced settings. Local: `pip install -r requirements.txt` y `streamlit run app.py`.
@@ -29,3 +29,10 @@ Efecto sobre deuda = Haber − Debe del mayor del proveedor. Facturas positivas 
 - Movimiento contable sin pagos $429.594.467,87; diferencia económica +$97.420.111,21. Pagos excluidos −$457.399.712,76. Control de cierre $0,00.
 - 36 NC vinculadas al auxiliar de netos; diferencia neta $0,15.
 - Pruebas del motor y exportación con los cinco archivos reales. No se verificó el despliegue en Streamlit Cloud. Logos provisionales heredados de v1.
+
+## Cambios 2.1
+- Los mayores auxiliares pueden omitir `Compr.Rel.`; se aceptan cuentas sin movimientos que solo contienen saldo anterior. El mayor del proveedor conserva el requisito de referencia para la conciliación fiscal.
+- Se reconocen variantes de encabezados de mayor. Los errores de lectura identifican el archivo y las columnas faltantes.
+- Los auxiliares con movimientos sin referencia no se vinculan automáticamente. Los auxiliares inválidos se omiten con una advertencia de análisis parcial y quedan documentados en Excel (Incidencias de carga).
+- Validado el motor con los archivos de octubre y noviembre de 2026. En octubre se conserva la diferencia económica de $97.420.111,21; en noviembre (mayor hasta el 26/11), la diferencia económica es -$48.053.033,55. Los dos auxiliares sin movimientos conservan sus saldos y cierran a cero de diferencia.
+- No se modifican los criterios de signos, clasificación económica ni tolerancia. No se verifica la aplicación histórica de NC a bonificaciones.
